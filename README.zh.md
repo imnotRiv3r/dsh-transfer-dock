@@ -107,6 +107,10 @@ dsh-transfer-dock 补上的正是这段盲区，并且**只做观察**：
 
 中央字符按字素切分，中文和 emoji 不会被截断。收起 / 展开时键盘焦点跟随；收起状态会记住，刷新后仍在运行的任务保持收起。
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/imnotRiv3r/dsh-transfer-dock/main/docs/dock-preview.png" width="100%" alt="卡片、悬浮球四种状态、完成与失败态预览">
+</p>
+
 ## 工作原理
 
 插件分成两个半区，它们之间只通过一条只读 JSON 路由通信：

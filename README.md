@@ -107,6 +107,10 @@ Click `✕` to collapse the card into a floating button without stopping the job
 
 The centre character is split by grapheme, so CJK and emoji are not cut. Keyboard focus follows the swap; the collapsed state is remembered, so a reload keeps still-running downloads collapsed.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/imnotRiv3r/dsh-transfer-dock/main/docs/dock-preview.png" width="100%" alt="Cards, the four floating-button states, completed and failed cards">
+</p>
+
 ## How it works
 
 The plugin is split into two halves that talk over a single read-only JSON route:
