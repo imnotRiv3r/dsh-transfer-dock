@@ -117,7 +117,7 @@ function installStateRoute(ctx, tracker) {
   let attempts = 0
   let timer
   // 浏览器半每 600ms 轮询一次；计数用来判断它到底有没有挂载。
-  const stats = { hits: 0, lastHitAt: 0, build: '0.1.2' }
+  const stats = { hits: 0, lastHitAt: 0, build: '0.1.3' }
 
   const attempt = () => {
     if (dispose !== undefined) return

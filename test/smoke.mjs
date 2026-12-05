@@ -19,6 +19,7 @@ const detectCases = [
   ['pip install requests==2.31.0', 'pip', 'requests'],
   ['pnpm add lodash', 'npm', 'lodash'],
   ['curl -L -o out.zip https://example.com/a.zip', 'curl', 'a.zip'],
+  ['yt-dlp -f best https://example.com/video.mp4', 'yt-dlp', 'video.mp4'],
   ['aria2c -d C:\\dl -o file.zip https://example.com/file.zip', 'aria2', 'file.zip'],
   ['Invoke-WebRequest -Uri https://example.com/y.exe -OutFile C:\\dl\\y.exe', 'http', 'y.exe'],
   ['Start-BitsTransfer -Source https://example.com/a.zip -Destination C:\\dl\\a.zip', 'http', 'a.zip'],
@@ -49,6 +50,10 @@ const gitTargets = detectDownload('git clone https://github.com/a/b "E:\\ws\\b"'
 assert.ok(gitTargets.includes('E:\\ws\\b\\.git'), 'git 应采样 .git')
 const pipTargets = detectDownload('python -m pip download numpy -d E:\\ws', 'E:\\ws').targets
 assert.deepEqual(pipTargets, [], 'pip 不应把 -d 目录当作采样目标')
+const ytTemplate = detectDownload('yt-dlp -o "%(title)s.%(ext)s" https://example.com/v', 'E:\\ws')
+assert.ok(!ytTemplate.targets.some(target => target.includes('%(')), 'yt-dlp 的输出模板不应被当作真实路径采样')
+assert.equal(detectDownload('hf download org/model', 'E:\\ws').tool, 'hf', 'hf download 应识别为下载')
+assert.equal(detectDownload('modelscope download org/model', 'E:\\ws').tool, 'modelscope', 'modelscope download 应识别为下载')
 
 // 命令内变量必须展开，否则采样永远定位不到落点
 const variableLabel =
@@ -68,7 +73,7 @@ const start = pluginSource.indexOf('const MATCHERS = [')
 const end = pluginSource.indexOf('/** 面板本体。 */')
 assert.ok(start > 0 && end > start, '无法从 client.js 切出纯函数段')
 const pure = new Function(
-  `const MAX_TEXT = ${16 * 1024}\nconst GRAPHEMES = new Intl.Segmenter()\n${pluginSource.slice(start, end)}\nreturn { parseProgress, present, formatBytes, formatDuration, parseEta, fileGlyph, progressDisplay }`,
+  `const MAX_TEXT = ${16 * 1024}\nconst GRAPHEMES = new Intl.Segmenter()\n${pluginSource.slice(start, end)}\nreturn { parseProgress, present, formatBytes, formatDuration, parseEta, fileGlyph, progressDisplay, ballSummary }`,
 )()
 
 // 真实 git clone 输出的尾部（节选）：Resolving 阶段不能把百分比拉回 100
@@ -103,12 +108,42 @@ const view = pure.present(
 assert.ok(Math.abs(view.percent - (4_000_000 / 9_700_000) * 100) < 0.5, '百分比应由磁盘字节与总量算出')
 assert.ok(view.eta > 0 && view.eta < 20_000, 'ETA 应约为 14 秒')
 
-// aria2 / wget / curl 的哈希进度
+// aria2 / wget / curl / yt-dlp 的进度行
 assert.equal(pure.parseProgress('[#1a2b3c 12MiB/45MiB(26%) CN:1 DL:1.2MiB ETA:30s]').percent, 26)
 assert.equal(pure.parseProgress('0K .......... .......... 45%  1.2M 3s').percent, 45)
 assert.equal(pure.parseProgress('#################   45.0%').percent, 45)
+const tqdm = pure.parseProgress('45%|████▌     | 12.3M/27.3M [00:10<00:12, 1.20MB/s]')
+assert.equal(tqdm.percent, 45)
+assert.equal(tqdm.downloaded, 12_300_000)
+assert.equal(tqdm.total, 27_300_000)
+assert.ok(Math.abs(tqdm.speed - 1_200_000) < 1)
+assert.equal(tqdm.eta, 12_000, 'tqdm 的 mm:ss ETA 应解析成毫秒')
+const yt = pure.parseProgress('[download]  45.0% of  12.34MiB at  1.20MiB/s ETA 00:10')
+assert.equal(yt.percent, 45)
+assert.ok(Math.abs(yt.total - 12.34 * 1024 * 1024) < 1)
+assert.ok(Math.abs(yt.downloaded - 12.34 * 1024 * 1024 * 0.45) < 1)
+assert.ok(Math.abs(yt.speed - 1.2 * 1024 * 1024) < 1)
+assert.equal(yt.eta, 10_000, 'yt-dlp 的 mm:ss ETA 应解析成毫秒')
 assert.equal(pure.formatBytes(1_234_567), '1.23 MB')
 assert.equal(pure.formatDuration(83_000), '1m 23s')
+
+// 收起的悬浮球要有可读摘要：状态/百分比/速度/ETA/工具。
+const zh = key => key
+const runningSummary = pure.ballSummary(
+  { tool: 'yt-dlp', fileName: 'clip.mp4', status: 'running' },
+  { running: true, percent: 45, speed: 1_200_000, eta: 10_000 },
+  zh,
+)
+assert.ok(runningSummary.includes('45%'), '摘要应包含百分比')
+assert.ok(runningSummary.includes('1.20 MB/s'), '摘要应包含速度')
+assert.ok(runningSummary.includes('10s'), '摘要应包含 ETA')
+assert.ok(runningSummary.includes('yt-dlp'), '摘要应包含工具名')
+const doneSummary = pure.ballSummary(
+  { tool: 'curl', fileName: 'a.bin', status: 'completed' },
+  { running: false, percent: 100, speed: 0, elapsed: 5_000 },
+  zh,
+)
+assert.ok(doneSummary.includes('completed') && doneSummary.includes('100%'))
 
 // 卡片与悬浮球共用首字符和进度，emoji/组合字母不能被切断。
 for (const [name, glyph] of [['report.pdf', 'r'], ['资料.zip', '资'], ['👩🏽‍💻.zip', '👩🏽‍💻'], [' e\u0301.txt', 'e\u0301'], ['', '↓'], [null, '↓']]) {

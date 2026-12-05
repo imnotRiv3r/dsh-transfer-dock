@@ -16,6 +16,7 @@ window.__ModuleLoader__.load({
     const STATE_PATH = '/plugin/dsh-transfer-dock/state'
     const POLL_MS = 600
     const FADE_MS = 2600
+    const BALL_FADE_MS = 8000
     const MIN_LIVE_MS = 500
     const MAX_TEXT = 16 * 1024
 
@@ -68,9 +69,8 @@ window.__ModuleLoader__.load({
         right: 12,
         bottom: 12,
         zIndex: 2147483000,
-        display: 'flex',
-        flexWrap: 'wrap',
-        justifyContent: 'flex-end',
+        display: 'grid',
+        gridTemplateColumns: '1fr',
         gap: 8,
         width: 378,
         maxWidth: 'calc(100vw - 24px)',
@@ -83,7 +83,8 @@ window.__ModuleLoader__.load({
       ball: {
         pointerEvents: 'auto',
         position: 'relative',
-        flex: '0 0 auto',
+        justifySelf: 'end',
+        alignSelf: 'center',
         width: 48,
         height: 48,
         display: 'grid',
@@ -108,7 +109,7 @@ window.__ModuleLoader__.load({
         pointerEvents: 'none',
       },
       card: {
-        flex: '0 0 100%',
+        width: '100%',
         minWidth: 0,
         boxSizing: 'border-box',
         pointerEvents: 'auto',
@@ -254,6 +255,24 @@ window.__ModuleLoader__.load({
         }),
       },
       {
+        // tqdm（huggingface-cli / hf / modelscope / pip TTY）:
+        // 45%|████▌     | 12.3M/27.3M [00:10<00:12, 1.20MB/s]
+        re: /(\d+)%\|[^|]*\|\s*([\d.]+)\s*([KMGT]?)\s*\/\s*([\d.]+)\s*([KMGT]?)\s*B?\s*\[([^\]]+)\]/i,
+        pick: match => {
+          const sizeUnit = unit => (unit === undefined || unit === '' ? undefined : `${unit}B`)
+          const bracket = match[6]
+          const speedMatch = bracket.match(/([\d.]+)\s*([KMGT]?B)\/s/i)
+          const etaMatch = bracket.match(/<(\d+:\d{2}(?::\d{2})?)/)
+          return {
+            percent: Number(match[1]),
+            downloaded: bytes(match[2], sizeUnit(match[3])),
+            total: bytes(match[4], sizeUnit(match[5])),
+            speed: speedMatch === null ? undefined : bytes(speedMatch[1], speedMatch[2]),
+            eta: etaMatch === null ? undefined : etaMatch[1],
+          }
+        },
+      },
+      {
         // pip 收尾行: 12.9/12.9 MB 491.0 kB/s eta 0:00:00
         re: /([\d.]+)\s*\/\s*([\d.]+)\s*([KMGT]?i?B)\s+([\d.]+)\s*([KMGT]?i?B)\/s(?:\s+eta\s+(\S+))?/i,
         pick: match => ({
@@ -262,6 +281,22 @@ window.__ModuleLoader__.load({
           speed: bytes(match[4], match[5]),
           eta: match[6],
         }),
+      },
+      {
+        // yt-dlp: [download]  45.0% of  12.34MiB at  1.20MiB/s ETA 00:10
+        // 只有总量和百分比：已下载量按比例估算，避免把总大小当成已下载。
+        re: /\[download\]\s+([\d.]+)%\s+of\s+([\d.]+)\s*([KMGT]i?B)(?:\s+at\s+([\d.]+)\s*([KMGT]i?B)\/s)?(?:\s+ETA\s+(\S+))?/i,
+        pick: match => {
+          const percent = Number(match[1])
+          const total = bytes(match[2], match[3])
+          return {
+            percent,
+            total,
+            downloaded: total === undefined ? undefined : (total * percent) / 100,
+            speed: match[4] === undefined ? undefined : bytes(match[4], match[5]),
+            eta: match[6],
+          }
+        },
       },
       {
         // wget（非 TTY）：0K .......... .......... 45% 1.2M 3s
@@ -350,6 +385,9 @@ window.__ModuleLoader__.load({
       if (clock !== null) {
         return ((Number(clock[1]) * 60 + Number(clock[2])) * 60 + Number(clock[3])) * 1000
       }
+      // yt-dlp / tqdm 的 mm:ss，例如 00:10。
+      const short = value.match(/^(\d+):(\d{2})$/)
+      if (short !== null) return (Number(short[1]) * 60 + Number(short[2])) * 1000
       const simple = value.match(/^(\d+(?:\.\d+)?)\s*(s|m|h)?$/i)
       if (simple === null) return undefined
       const amount = Number(simple[1])
@@ -504,6 +542,56 @@ window.__ModuleLoader__.load({
       return parts.join(' · ')
     }
 
+    /**
+     * 收起的球用一句话带上状态、百分比、速度与工具。
+     * @param task - 任务。
+     * @param view - 展示模型。
+     * @param t - locale 文案函数。
+     * @returns 短文本。
+     */
+    function ballSummary(task, view, t) {
+      const status = !view.running || task.status === 'stopping' ? subtitleOf(task, view, t) : ''
+      const percent =
+        view.percent !== undefined ? `${Math.round(view.percent)}%` : view.running ? t('unknown') : ''
+      const parts = []
+      if (status) parts.push(status)
+      if (percent) parts.push(percent)
+      if (view.running) {
+        if (view.speed > 0) parts.push(`${formatBytes(view.speed)}/s`)
+        if (view.eta !== undefined && Number.isFinite(view.eta)) {
+          parts.push(`${t('remaining')} ${formatDuration(view.eta)}`)
+        }
+      }
+      parts.push(task.tool)
+      return parts.join(' · ')
+    }
+
+    /** 折叠状态按「会话 + 文件 + 开始时间」记住；刷新后仍能认出同一次下载。 */
+    function collapseId(task) {
+      const started = task.startedAt === null || task.startedAt === undefined ? '' : String(task.startedAt)
+      return `${task.sessionId ?? ''}|${task.fileName ?? task.tool ?? ''}|${started}`
+    }
+
+    function readCollapsed(id) {
+      try {
+        if (typeof window === 'undefined' || window.localStorage === undefined) return false
+        return window.localStorage.getItem(`dsh-transfer-dock.collapsed.${id}`) === '1'
+      } catch {
+        return false
+      }
+    }
+
+    function writeCollapsed(id, value) {
+      try {
+        if (typeof window === 'undefined' || window.localStorage === undefined) return
+        const key = `dsh-transfer-dock.collapsed.${id}`
+        if (value) window.localStorage.setItem(key, '1')
+        else window.localStorage.removeItem(key)
+      } catch {
+        // 隐私模式或存储被禁用：折叠仍有效，只是不跨刷新。
+      }
+    }
+
     /** 面板本体。 */
     function DownloadCards(props) {
       const jobs = props.jobs
@@ -603,11 +691,12 @@ window.__ModuleLoader__.load({
         const finished = !view.running
         // 太短的任务不闪一下；结束的任务留一小段淡出时间。
         if (!finished && view.elapsed < MIN_LIVE_MS) continue
-        const settledAt = task.finishedAt
-        const expired =
-          finished && settledAt !== null && settledAt !== undefined && clock - settledAt > FADE_MS
-        // 过期由卡片自己处理：聚焦中的卡片留到失焦，别把键盘焦点丢给 body。
-        cards.push(h(DownloadTile, { key: String(task.id), task, view, t, expired }))
+        const settledAge =
+          finished && task.finishedAt !== null && task.finishedAt !== undefined
+            ? Math.max(0, clock - task.finishedAt)
+            : 0
+        // 过期由卡片自己处理：卡片 2.6s，收起的球留 8s；聚焦中的留到失焦，别把键盘焦点丢给 body。
+        cards.push(h(DownloadTile, { key: String(task.id), task, view, t, settledAge }))
       }
       if (cards.length === 0) return null
       // 挂到 body：插槽容器上的 transform / overflow 会让 position: fixed 失效或被裁剪。
@@ -629,8 +718,9 @@ window.__ModuleLoader__.load({
     }
 
     /** 同一个任务在卡片与球之间切换，保留订阅和键盘焦点。 */
-    function DownloadTile({ task, view, t, expired }) {
-      const [collapsed, setCollapsed] = React.useState(false)
+    function DownloadTile({ task, view, t, settledAge }) {
+      const id = collapseId(task)
+      const [collapsed, setCollapsed] = React.useState(() => readCollapsed(id))
       const [, setFocusTick] = React.useState(0)
       const nextFocus = React.useRef(false)
       const control = React.useRef(null)
@@ -643,7 +733,11 @@ window.__ModuleLoader__.load({
       }, [collapsed])
       const toggle = () => {
         nextFocus.current = true
-        setCollapsed(value => !value)
+        setCollapsed(value => {
+          const next = !value
+          writeCollapsed(id, next)
+          return next
+        })
       }
       const focusProps = {
         onFocus: () => setFocusTick(value => value + 1),
@@ -656,6 +750,11 @@ window.__ModuleLoader__.load({
       }
       const progress = progressDisplay(task, view)
       const glyph = fileGlyph(task.fileName)
+      const expired = !view.running && settledAge > (collapsed ? BALL_FADE_MS : FADE_MS)
+      React.useEffect(() => {
+        // 任务结束后不再恢复折叠状态，下一次下载重新从卡片开始。
+        if (!view.running) writeCollapsed(id, false)
+      }, [view.running, id])
       const shared = { rootRef: root, task, view, t, progress, glyph, control, toggle, focusProps }
       // 结束的卡片到时间就该消失；但键盘用户还停在这一项上时，留到失焦为止。
       if (expired && !holdsKeyboardFocus(root.current)) return null
@@ -663,12 +762,10 @@ window.__ModuleLoader__.load({
     }
 
     function ProgressBall({ task, view, t, progress, glyph, control, toggle, focusProps, rootRef }) {
-      const { done, failed, percent, drawn, spinning, failedUnknown } = progress
+      const { done, failed, drawn, spinning, failedUnknown } = progress
       const fileName = task.fileName || task.tool
-      const status = !view.running || task.status === 'stopping' ? subtitleOf(task, view, t) : ''
-      const amount = percent !== undefined ? `${Math.round(percent)}%` : spinning ? t('unknown') : ''
-      const info = [status, amount].filter(Boolean).join(' · ')
-      const label = `${t('expand')}: ${fileName}${info ? ` (${info})` : ''}`
+      const summary = ballSummary(task, view, t)
+      const label = `${t('expand')}: ${fileName}${summary ? ` (${summary})` : ''}`
       const stroke = done
         ? 'var(--dsw-alias-state-success-primary)'
         : failed

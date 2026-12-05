@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/node-%E2%89%A520-3c873a?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20">
   <img src="https://img.shields.io/badge/dsh-0.2.0--rc.1%2B-7c5cff?style=flat-square" alt="DeepSeek Harness >= 0.2.0-rc.1">
   <img src="https://img.shields.io/badge/tests-smoke%20%C2%B7%20offline-22d3ee?style=flat-square" alt="Tests: offline smoke">
-  <img src="https://img.shields.io/badge/version-0.1.2-6d4aff?style=flat-square" alt="Version 0.1.2">
+  <img src="https://img.shields.io/badge/version-0.1.3-6d4aff?style=flat-square" alt="Version 0.1.3">
 </p>
 
 <p align="center">
@@ -96,6 +96,17 @@ Status maps directly onto the visuals:
 
 Click `✕` to collapse the card into a floating button without stopping the job. The ring continues showing progress, or a spinning arc when the percentage is unknown. Click the button to expand the card again. Reloading shows any still-running downloads as cards.
 
+### Collapsed button
+
+| State | Button appearance |
+|---|---|
+| Running with a known percentage | Ring filled to the percentage; the centre shows the file name's first character |
+| Running without a total | Spinning arc |
+| Completed | Full green ring |
+| Failed / cancelled before any percentage | Dashed red ring, so an error is never drawn as 100% |
+
+The centre character is split by grapheme, so CJK and emoji are not cut. Keyboard focus follows the swap; the collapsed state is remembered, so a reload keeps still-running downloads collapsed.
+
 ## How it works
 
 The plugin is split into two halves that talk over a single read-only JSON route:
@@ -148,6 +159,8 @@ The browser subscribes to the job's output and scans its last 16 KiB (up to 60 l
 | docker pull | `45%\|████  \| 12.3MB/27MB` | percent, downloaded, total |
 | pip | `12.9/12.9 MB 491.0 kB/s eta 0:00:00` | downloaded, total, speed, ETA |
 | wget | `0K .......... .......... 45% 1.2M 3s` | percent, speed, ETA |
+| yt-dlp | `[download]  45.0% of  12.34MiB at  1.20MiB/s ETA 00:10` | percent, total, speed, ETA |
+| tqdm (hf / modelscope) | `45%\|████▌     \| 12.3M/27.3M [00:10<00:12, 1.20MB/s]` | percent, downloaded, total, speed, ETA |
 | curl `-#` | `#################   45.0%` | percent |
 | generic | any line containing `45%` | percent |
 
@@ -241,7 +254,7 @@ When you will always see a percentage:
 
 Detection looks only at the command text (`job.label`) and takes the first matching rule, in a fixed order:
 
-| Tool | Matching commands | Progress source | Badge |
+| Tool | Matching commands | Progress source | Card label |
 |---|---|---|---|
 | git | `git clone` / `fetch` / `pull` / `submodule update` / `lfs pull` | output lines + `.git` sampling | `git` |
 | pip | `pip install` / `download` / `wheel`, including `python -m pip` | output lines + `%TEMP%` sampling | `py` |
@@ -249,6 +262,8 @@ Detection looks only at the command text (`job.label`) and takes the first match
 | npm family | `npm` / `pnpm` / `yarn` / `bun` with `i`, `install`, `ci`, `add`, `dlx`, `create`, `update`, `fetch`, `rebuild` | disk sampling (`node_modules`) | `npm` |
 | curl | Any `curl` call that has a URL or an output flag | `-#` output + target sampling | `c` |
 | wget | Any `wget` call | output lines + target sampling | `w` |
+| yt-dlp | Any `yt-dlp` call | download frames + target sampling | `yt-dlp` |
+| hf / modelscope | `hf download` / `huggingface-cli download` / `modelscope download` | tqdm progress frames | `hf` / `modelscope` |
 | aria2 | `aria2c` | output lines + target sampling | `a2` |
 | PowerShell | `Start-BitsTransfer`; `Invoke-WebRequest` / `iwr` / `Invoke-RestMethod` / `irm` **with `-OutFile`** | target sampling | `web` |
 | Package managers | `winget install` / `download`, `choco install`, `scoop install` / `update`, `nuget install`, `dotnet tool install` / `add package` | `%TEMP%` sampling | `app` |
@@ -328,7 +343,7 @@ Invoke-RestMethod http://127.0.0.1:2482/plugin/dsh-transfer-dock/state
 A healthy response looks like:
 
 ```json
-{ "version": 1, "now": 1731427200000, "tasks": [], "poll": { "hits": 412, "lastHitAt": 1731427200000, "build": "0.1.2" } }
+{ "version": 1, "now": 1731427200000, "tasks": [], "poll": { "hits": 412, "lastHitAt": 1731427200000, "build": "0.1.3" } }
 ```
 
 Now trigger a visible download (rate-limited to 300 KB/s so the card has time to appear):
@@ -399,7 +414,7 @@ The route first calls `ctx.connection.requestRejection(request)`: non-DSH pages 
       "source": "temp"
     }
   ],
-  "poll": { "hits": 412, "lastHitAt": 1731427200000, "build": "0.1.2" }
+  "poll": { "hits": 412, "lastHitAt": 1731427200000, "build": "0.1.3" }
 }
 ```
 

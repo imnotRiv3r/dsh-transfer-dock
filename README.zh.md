@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/node-%E2%89%A520-3c873a?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20">
   <img src="https://img.shields.io/badge/dsh-0.2.0--rc.1%2B-7c5cff?style=flat-square" alt="DeepSeek Harness >= 0.2.0-rc.1">
   <img src="https://img.shields.io/badge/tests-smoke%20%C2%B7%20offline-22d3ee?style=flat-square" alt="Tests: offline smoke">
-  <img src="https://img.shields.io/badge/version-0.1.2-6d4aff?style=flat-square" alt="Version 0.1.2">
+  <img src="https://img.shields.io/badge/version-0.1.3-6d4aff?style=flat-square" alt="Version 0.1.3">
 </p>
 
 <p align="center">
@@ -96,6 +96,17 @@ dsh-transfer-dock 补上的正是这段盲区，并且**只做观察**：
 
 点击卡片右侧的 `✕` 会收起为右下角的悬浮球，**不会停止后台任务**。外圈继续更新进度；进度未知时显示旋转弧线。点击球可展开原卡片。收起状态只保留在当前页面，刷新后仍在运行的任务会重新展开。
 
+### 收起后的悬浮球
+
+| 状态 | 悬浮球外观 |
+|---|---|
+| 进行中，已知百分比 | 外圈按百分比填充，中央是文件名首字符 |
+| 进行中，总量未知 | 外圈旋转弧线 |
+| 已完成 | 满环变绿 |
+| 失败 / 已取消，从未拿到百分比 | 红色虚线环（不把错误画成 100%） |
+
+中央字符按字素切分，中文和 emoji 不会被截断。收起 / 展开时键盘焦点跟随；收起状态会记住，刷新后仍在运行的任务保持收起。
+
 ## 工作原理
 
 插件分成两个半区，它们之间只通过一条只读 JSON 路由通信：
@@ -148,6 +159,8 @@ flowchart LR
 | docker pull | `45%\|████  \| 12.3MB/27MB` | 百分比、已下载、总量 |
 | pip | `12.9/12.9 MB 491.0 kB/s eta 0:00:00` | 已下载、总量、速度、ETA |
 | wget | `0K .......... .......... 45% 1.2M 3s` | 百分比、速度、ETA |
+| yt-dlp | `[download]  45.0% of  12.34MiB at  1.20MiB/s ETA 00:10` | 百分比、总量、速度、ETA |
+| tqdm（hf / modelscope） | `45%\|████▌     \| 12.3M/27.3M [00:10<00:12, 1.20MB/s]` | 百分比、已下载、总量、速度、ETA |
 | curl `-#` | `#################   45.0%` | 百分比 |
 | 通用 | 任意行里的 `45%` | 百分比 |
 
@@ -241,7 +254,7 @@ flowchart LR
 
 识别只看命令文本（`job.label`），按固定顺序匹配第一条规则：
 
-| 工具 | 匹配到的命令 | 进度来源 | 徽标 |
+| 工具 | 匹配到的命令 | 进度来源 | 卡片标签 |
 |---|---|---|---|
 | git | `git clone` / `fetch` / `pull` / `submodule update` / `lfs pull` | 输出行 + `.git` 采样 | `git` |
 | pip | `pip install` / `download` / `wheel`，含 `python -m pip` | 输出行 + `%TEMP%` 采样 | `py` |
@@ -249,6 +262,8 @@ flowchart LR
 | npm 系 | `npm` / `pnpm` / `yarn` / `bun` 的 `i`、`install`、`ci`、`add`、`dlx`、`create`、`update`、`fetch`、`rebuild` | 磁盘采样（`node_modules`） | `npm` |
 | curl | 任意 `curl` 调用（带 URL 或输出参数） | `-#` 输出 + 落点采样 | `c` |
 | wget | 任意 `wget` 调用 | 输出行 + 落点采样 | `w` |
+| yt-dlp | 任意 `yt-dlp` 调用 | 下载帧 + 落点采样 | `yt-dlp` |
+| hf / modelscope | `hf download` / `huggingface-cli download` / `modelscope download` | tqdm 进度行 | `hf` / `modelscope` |
 | aria2 | `aria2c` | 输出行 + 落点采样 | `a2` |
 | PowerShell | `Start-BitsTransfer`；`Invoke-WebRequest` / `iwr` / `Invoke-RestMethod` / `irm` **且带 `-OutFile`** | 落点采样 | `web` |
 | 包管理器 | `winget install` / `download`、`choco install`、`scoop install` / `update`、`nuget install`、`dotnet tool install` / `add package` | `%TEMP%` 采样 | `app` |
@@ -328,7 +343,7 @@ Invoke-RestMethod http://127.0.0.1:2482/plugin/dsh-transfer-dock/state
 正常输出长这样：
 
 ```json
-{ "version": 1, "now": 1731427200000, "tasks": [], "poll": { "hits": 412, "lastHitAt": 1731427200000, "build": "0.1.2" } }
+{ "version": 1, "now": 1731427200000, "tasks": [], "poll": { "hits": 412, "lastHitAt": 1731427200000, "build": "0.1.3" } }
 ```
 
 再触发一次可见的下载（限速 300 KB/s，让卡片有足够时间出现）：
@@ -399,7 +414,7 @@ curl.exe -L -# --limit-rate 300k -o "$env:TEMP\probe.bin" `
       "source": "temp"
     }
   ],
-  "poll": { "hits": 412, "lastHitAt": 1731427200000, "build": "0.1.2" }
+  "poll": { "hits": 412, "lastHitAt": 1731427200000, "build": "0.1.3" }
 }
 ```
 
